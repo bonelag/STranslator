@@ -994,5 +994,12 @@
     "ovlAdaptiveSize": "Preserve source text size",
     "文本与排版": "Text och layout",
     "颜色与外观": "Färg och utseende",
-    "ovlCaptureProtection": "Skärmdumpsskydd"
+    "ovlCaptureProtection": "Skärmdumpsskydd",
+    "顺序": "Ordning",
+    "原地显示翻译": "Översättning på plats",
+    "边框": "Kant",
+    "左上": "Överst till vänster",
+    "右上": "Överst till höger",
+    "中上": "Överst i mitten",
+    "鼠标穿透范围框": "Klicka genom rutan"
 }

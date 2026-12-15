@@ -15,12 +15,18 @@ import NativeUtils
 import gobject
 from NativeUtils import WebView2
 import re
-from myutils.hwnd import getExeIcon, getcurrexe
+from myutils.hwnd import getExeIcon
 from gui.qevent import DarkLightChangedEvent, DarkLightSettingChangedEvent
 from myutils.config import _TR, globalconfig, mayberelpath, dynamiclink, ui_settings
 from myutils.wrapper import Singleton, threader, tryprint
 from myutils.utils import nowisdark
-from myutils.hwnd import getcurrexe
+from myutils.gamepad import (
+    is_gamepad_keystring,
+    format_gamepad_mask,
+    read_gamepad_mask,
+    set_gamepad_recording,
+)
+from NativeUtils import getcurrexe
 from ocrengines.baseocrclass import OCRResult
 from NativeUtils import MenuItem
 from gui.RichMessageBox import RichMessageBox
@@ -45,7 +51,7 @@ from gui.fluent.colorpicker import (
     paint_fluent_flyout_surface,
 )
 from gui.fluent.icons import ICON_CHEVRON_DOWN_MED
-from gui.fluent.expander import _exp_chevron_button_background
+from gui.fluent.expander import makeexpander
 
 
 def load_specific_icon_size(ico_path):
@@ -623,6 +629,38 @@ class TableViewW(DelayLoadTableView, LTableView):
             return ""
         return self.getindexdata(index)
 
+    @staticmethod
+    def celltext(data) -> str:
+        """单元格 → 文本：非 str（开关的 bool、语音指定 target 的列表
+        等）落成 JSON 文本，粘贴/导入侧 compatiblebool/compatiblejson
+        解析回。"""
+        if isinstance(data, str):
+            return data
+        return json.dumps(data, ensure_ascii=False)
+
+    def rowstotext(self, _data) -> str:
+        """行数据 → TSV 文本（复制粘贴的剪贴板格式，parsepastetext 的
+        逆操作）。"""
+        output = io.StringIO()
+        csv_writer = csv.writer(output, delimiter="\t")
+        for row in _data:
+            csv_writer.writerow(row)
+        csv_str = output.getvalue()
+        output.close()
+        return csv_str
+
+    def gettabletext(self) -> str:
+        """整表 → TSV 文本（copytable 同款格式，不碰剪贴板）：文件导出
+        与复制共用同一格式，导出的文件可以直接粘贴回来。"""
+        _data = []
+        for row in range(self.model().rowCount()):
+            _data.append([])
+            for col in range(self.model().columnCount()):
+                _data[-1].append(
+                    self.celltext(self.getdata(self.model().index(row, col)))
+                )
+        return self.rowstotext(_data)
+
     def copytable(self) -> str:
         _data = []
         lastrow = -1
@@ -630,18 +668,8 @@ class TableViewW(DelayLoadTableView, LTableView):
             if index.row() != lastrow:
                 _data.append([])
                 lastrow = index.row()
-            data = self.getdata(index)
-            if not isinstance(data, str):
-                data = json.dumps(data, ensure_ascii=False)
-            _data[-1].append(data)
-        output = io.StringIO()
-
-        csv_writer = csv.writer(output, delimiter="\t")
-        for row in _data:
-            csv_writer.writerow(row)
-        csv_str = output.getvalue()
-        output.close()
-        NativeUtils.ClipBoard.text = csv_str
+            _data[-1].append(self.celltext(self.getdata(index)))
+        NativeUtils.ClipBoard.text = self.rowstotext(_data)
 
     def parsepastetext(self, string) -> list:
         csv_file = io.StringIO(string)
@@ -649,6 +677,25 @@ class TableViewW(DelayLoadTableView, LTableView):
         my_list = list(csv_reader)
         csv_file.close()
         return my_list
+
+    def inserttablelines(self, my_list, row, col=0):
+        """在 row 行起整块插入 TSV 解析出的行（pastetable 的写入部分，
+        文件导入复用）：每行从 col 列起对齐填入（越出表宽则从头对齐），
+        缺的格子补空，逐格 setindexdata（走各对话框的控件构建路径，
+        与粘贴进来的行完全同构）。"""
+        self.model().insertRows(row, len(my_list))
+        for j, line in enumerate(my_list):
+            if len(line) + col > self.model().columnCount():
+                startj = 0
+            else:
+                startj = col
+            for i in range(0, self.model().columnCount()):
+                data = (
+                    line[i - startj]
+                    if (i - startj < len(line) and i >= startj)
+                    else ""
+                )
+                self.setindexdata(self.model().index(row + j, i), data)
 
     def pastetable(self):
         current = self.currentIndex()
@@ -661,21 +708,7 @@ class TableViewW(DelayLoadTableView, LTableView):
             if len(my_list) == 1 and len(my_list[0]) == 1:
                 self.setindexdata(current, my_list[0][0])
                 return
-            self.model().insertRows(current.row() + 1, len(my_list))
-            for j, line in enumerate(my_list):
-                if len(line) + current.column() > self.model().columnCount():
-                    startj = 0
-                else:
-                    startj = current.column()
-                for i in range(0, self.model().columnCount()):
-                    data = (
-                        line[i - startj]
-                        if (i - startj < len(line) and i >= startj)
-                        else ""
-                    )
-                    self.setindexdata(
-                        self.model().index(current.row() + 1 + j, i), data
-                    )
+            self.inserttablelines(my_list, current.row() + 1, current.column())
         except:
             print_exc()
             self.setindexdata(current, string)
@@ -1161,12 +1194,14 @@ def getIconButton(
     tips=None,
     color=None,
     checkablechangecolor=True,
+    parent=None,
 ):
 
     b = IconButton(
         icon,
         enable,
         qicon,
+        parent,
         fix=fix,
         tips=tips,
         color=color,
@@ -1560,6 +1595,28 @@ class SingleExtensionSetting_(saveposwindow):
         self.tabw.midclicked.connect(self.close_tab)
         self.setCentralWidget(self.tabw)
         self.destroyed.connect(SingleExtensionSetting_.ondestroyed)
+        self._wine_webview_repaint = NativeUtils.IsRunningOnWine()
+
+    def event(self, event):
+        result = super().event(event)
+        if event.type() == QEvent.Type.UpdateRequest and getattr(
+            self, "_wine_webview_repaint", False
+        ):
+            page = self.tabw.currentWidget()
+            if page is not None and page.isVisible():
+                # Wine loses the native child surface after Qt's backing-store
+                # flush (including activation changes). Repaint the whole host,
+                # not just Chrome's HWNDs, after Qt has finished painting.
+                windows.RedrawWindow(
+                    int(page.winId()),
+                    None,
+                    None,
+                    windows.RDW_INVALIDATE
+                    | windows.RDW_NOERASE
+                    | windows.RDW_ALLCHILDREN
+                    | windows.RDW_UPDATENOW,
+                )
+        return result
 
     @staticmethod
     def ondestroyed():
@@ -2059,19 +2116,29 @@ def request_for_something(parent: QWidget = None, cache=None, title="确认删�
     return reply == QMessageBox.StandardButton.Yes
 
 
+def _release_gamepad_recording(capturing: "list[bool]", *_):
+    # 也用作 destroyed 回调：此时 C++ 对象已在析构，只回滚录制计数，不碰 Qt 对象
+    if capturing[0]:
+        capturing[0] = False
+        set_gamepad_recording(False)
+
+
 class KeySequenceEdit(QKeySequenceEdit):
     changeedvent = pyqtSignal(str)
 
     def focusOutEvent(self, _):
+        self._stop_gamepad_capture()
         # Qt6 focusOut和timeout会把内容清空
         if self.callonlymod and not isqt5:
             return
         super().focusOutEvent(_)
+        self._restore_gamepad_text()
 
     def timerEvent(self, _):
         if self.callonlymod and not isqt5:
             return
         super().timerEvent(_)
+        self._restore_gamepad_text()
 
     def string(self):
         value = self.keySequence().toString()
@@ -2081,6 +2148,12 @@ class KeySequenceEdit(QKeySequenceEdit):
         return le.text()
 
     def setString(self, string: str):
+        if is_gamepad_keystring(string):
+            self._gamepad_seq = string
+            self.clear()
+            self._set_line_text(string)
+            return
+        self._gamepad_seq = ""
         seq = QKeySequence(string.replace("Win", "Meta"))
         if seq.toString():
             self.setKeySequence(seq)
@@ -2088,14 +2161,80 @@ class KeySequenceEdit(QKeySequenceEdit):
             le: QLineEdit = self.findChild(QLineEdit)
             le.setText(string)
 
-    def __init__(self, parent=None, callonlymod=False):
+    def __init__(self, parent=None, callonlymod=False, enable_gamepad=False):
         super(KeySequenceEdit, self).__init__(parent)
         internalLineEdit = self.findChild(QLineEdit)
         if internalLineEdit:
             internalLineEdit.setReadOnly(True)
         self.callonlymod = callonlymod
+        self._enable_gamepad: bool = enable_gamepad
+        self._gamepad_seq: str = ""
+        self._gp_ignore_mask: int = 0
+        self._gp_peak_mask: int = 0
+        # 用 list 承载，destroyed 回调不能引用 self
+        self._gp_capturing: "list[bool]" = [False]
+        self._gp_timer = QTimer(self)
+        self._gp_timer.setInterval(20)
+        self._gp_timer.timeout.connect(self._poll_gamepad)
+        if enable_gamepad:
+            self.destroyed.connect(
+                functools.partial(_release_gamepad_recording, self._gp_capturing)
+            )
+
+    def _set_line_text(self, text: str):
+        le: QLineEdit = self.findChild(QLineEdit)
+        if le:
+            le.setText(text)
+
+    def _restore_gamepad_text(self):
+        # QKeySequenceEdit 结束编辑时会用(空的)keySequence 覆盖文本
+        if self._gamepad_seq:
+            self._set_line_text(self._gamepad_seq)
+
+    def focusInEvent(self, e):
+        super().focusInEvent(e)
+        if not self._enable_gamepad or self._gp_capturing[0]:
+            return
+        self._gp_ignore_mask = read_gamepad_mask()
+        self._gp_peak_mask = 0
+        self._gp_capturing[0] = True
+        set_gamepad_recording(True)
+        self._gp_timer.start()
+
+    def hideEvent(self, e):
+        self._stop_gamepad_capture()
+        super().hideEvent(e)
+
+    def _stop_gamepad_capture(self):
+        self._gp_timer.stop()
+        _release_gamepad_recording(self._gp_capturing)
+        if self._gp_peak_mask:
+            # 组合未松开就失焦：丢弃，恢复显示已保存的值
+            self._gp_peak_mask = 0
+            self._set_line_text(
+                self._gamepad_seq or self.keySequence().toString()
+            )
+
+    def _poll_gamepad(self):
+        curr = read_gamepad_mask()
+        # 获得焦点时已按住的键，松开之前不参与录制
+        self._gp_ignore_mask &= curr
+        effective = curr & ~self._gp_ignore_mask
+        if effective:
+            self._gp_peak_mask |= effective
+            self._set_line_text(format_gamepad_mask(self._gp_peak_mask))
+        elif self._gp_peak_mask:
+            # 全部松开：以按下过的键的并集作为组合键
+            seq = format_gamepad_mask(self._gp_peak_mask)
+            self._gp_peak_mask = 0
+            self._gamepad_seq = seq
+            self.clear()
+            self._set_line_text(seq)
+            self.changeedvent.emit(seq)
 
     def keyPressEvent(self, ke: QKeyEvent):
+        self._gamepad_seq = ""
+        self._gp_peak_mask = 0
         super(KeySequenceEdit, self).keyPressEvent(ke)
         value = self.keySequence()
         if self.callonlymod and not value.toString():
@@ -2119,7 +2258,8 @@ class KeySequenceEdit(QKeySequenceEdit):
 
 
 def getsimplekeyseq(dic: "dict[str,str]", key, callback=None):
-    key1 = KeySequenceEdit(QKeySequence(dic.get(key, "").replace("Win", "Meta")))
+    key1 = KeySequenceEdit(enable_gamepad=True)
+    key1.setString(dic.get(key, ""))
 
     def __(_d, _k, cb, s):
         _d[_k] = s
@@ -2664,9 +2804,11 @@ def makescroll():
     return scroll
 
 
-def makescrollgrid(grid, lay: QLayout, savelist=None, savelay=None, hiderows=None):
+def makescrollgrid(grid, lay: QLayout, savelist=None, savelay=None, hiderows=None,
+                   topmargin=None):
     # 子页签页（tabadd_lazy 标记）的网格顶部紧贴 tabbar；
-    # 卡内网格（pagecard / 主页卡）顶边距统一为 16（与左边距一致）
+    # 卡内网格（pagecard / 主页卡）顶边距统一为 16（与左边距一致）；
+    # topmargin 显式指定时覆盖默认
     flush = bool(getattr(lay, "property", lambda *_: None)("_fluent_tabbar_page"))
     incard = bool(getattr(lay, "property", lambda *_: None)("_fluent_card_grid"))
     mainpg = bool(getattr(lay, "property", lambda *_: None)("_fluent_main_grid"))
@@ -2677,7 +2819,8 @@ def makescrollgrid(grid, lay: QLayout, savelist=None, savelay=None, hiderows=Non
         delay=True,
         hiderows=hiderows,
         toptouch=flush,
-        topmargin=16 if (incard or mainpg) else None,
+        topmargin=topmargin if topmargin is not None
+        else (16 if (incard or mainpg) else None),
     )
     swid = makescroll()
     lay.addWidget(swid)
@@ -3682,173 +3825,6 @@ else:
         pass
 
 
-class CollapsibleBox(QWidget):
-    def __init__(self, delayloadfunction=None, parent=None, margin0=True):
-        super(CollapsibleBox, self).__init__(parent)
-        lay = QVBoxLayout(self)
-        if margin0:
-            lay.setContentsMargins(0, 0, 0, 0)
-        self.func = delayloadfunction
-        self.__lay = lay
-        self.toggle(False)
-
-    def toggle(self, checked):
-        if checked and self.func:
-            self.func(self.layout())
-            self.func = None
-        self.setVisible(checked)
-
-    @property
-    def internalLayout(self):
-        return self.__lay
-
-
-class _FoldHeaderButton(QAbstractButton):
-    """折叠卡片头（同 ExExpander header）：标题 + 右端 chevron
-    （随展开旋转 180°，悬停时 chevron 区 subtle 高亮，鼠标指针不变）。"""
-
-    _CHEVRON_SIZE = 32
-    _CHEVRON_TRAILING = 8
-
-    def __init__(self, title="", parent=None, fullheight=False):
-        super().__init__(parent)
-        self.setCheckable(True)
-        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-        # fullheight：与两行文字卡片同高（72px），否则 48px
-        self.setMinimumHeight(72 if fullheight else 48)
-        self.setAttribute(Qt.WA_Hover, True)
-        self._progress = 0.0
-        lay = QHBoxLayout(self)
-        lay.setContentsMargins(12, 12, 12, 12)
-        lay.setSpacing(8)
-        self._leftcount = 0
-        self.titlelabel = LLabel(title)
-        titlefont = self.titlelabel.font()
-        titlefont.setPixelSize(15)
-        self.titlelabel.setFont(titlefont)
-        self.titlelabel.setAttribute(Qt.WA_TransparentForMouseEvents, True)
-        lay.addWidget(self.titlelabel)
-        lay.addStretch(1)
-        self._anim = QVariantAnimation(self)
-        self._anim.setDuration(167)
-        self._anim.setEasingCurve(QEasingCurve.OutCubic)
-        self._anim.valueChanged.connect(self._on_anim_value)
-        self.toggled.connect(self._on_toggled)
-
-    def addLeftWidget(self, w):
-        # 挂件（doclink 等）紧随标题之后，不跑到最右端
-        self.layout().insertWidget(self._leftcount + 1, w)
-        self._leftcount += 1
-
-    def addRightWidget(self, w):
-        # 开关等挂件放在右端、折叠按钮左边（预留自绘 chevron 区域）
-        self.layout().addWidget(w)
-        self.layout().setContentsMargins(12, 12, 48, 12)
-
-    def _on_toggled(self, checked):
-        if not self.isVisible():
-            self._progress = 1.0 if checked else 0.0
-            self.update()
-            return
-        self._anim.stop()
-        self._anim.setStartValue(self._progress)
-        self._anim.setEndValue(1.0 if checked else 0.0)
-        self._anim.start()
-
-    def _on_anim_value(self, v):
-        self._progress = float(v)
-        self.update()
-
-    def paintEvent(self, _):
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.Antialiasing)
-        # chevron 按钮区（悬停/按下时 subtle 高亮）——同 ExExpander
-        chevron_rect = QRectF(
-            self.width() - self._CHEVRON_TRAILING - self._CHEVRON_SIZE,
-            (self.height() - self._CHEVRON_SIZE) * 0.5,
-            self._CHEVRON_SIZE,
-            self._CHEVRON_SIZE,
-        )
-        if self.isEnabled() and (self.underMouse() or self.isDown()):
-            painter.setPen(Qt.NoPen)
-            painter.setBrush(
-                _exp_chevron_button_background(self.palette(), self.isDown())
-            )
-            painter.drawRoundedRect(chevron_rect, 4, 4)
-        # chevron 随展开旋转 180°——同 ExExpander
-        painter.save()
-        painter.translate(chevron_rect.center())
-        painter.rotate(180.0 * self._progress)
-        painter.setPen(
-            self.palette().color(
-                QPalette.Active if self.isEnabled() else QPalette.Disabled,
-                QPalette.Text,
-            )
-        )
-        chevronfont = QFont("Segoe Fluent Icons")
-        chevronfont.setPixelSize(15)
-        painter.setFont(chevronfont)
-        painter.drawText(
-            QRectF(
-                -self._CHEVRON_SIZE * 0.5,
-                -self._CHEVRON_SIZE * 0.5,
-                self._CHEVRON_SIZE,
-                self._CHEVRON_SIZE,
-            ),
-            Qt.AlignCenter,
-            ICON_CHEVRON_DOWN_MED,
-        )
-        painter.restore()
-
-
-class CollapsibleBoxWithButton(QWidget):
-    toggled = pyqtSignal(bool)
-
-    def __init__(
-        self,
-        delayloadfunction=None,
-        title="",
-        parent=None,
-        toggled=False,
-        fullheight=False,
-    ):
-        super(CollapsibleBoxWithButton, self).__init__(parent)
-        # WinUI 卡片外观（同 GroupCardWidget / ExExpander）
-        self.setAttribute(Qt.WA_StyledBackground, True)
-        self.setProperty("isCard", True)
-        self.toggle_button = _FoldHeaderButton(title, self, fullheight=fullheight)
-        self.toggle_button.toggled.connect(self.__toggled)
-        self.toggle_button.toggled.connect(self.toggled)
-        self.content_area = CollapsibleBox(delayloadfunction, self)
-        self.content_area.layout().setContentsMargins(12, 0, 12, 12)
-        lay = QVBoxLayout(self)
-        lay.setSpacing(0)
-        lay.setContentsMargins(0, 0, 0, 0)
-        lay.addWidget(self.toggle_button)
-        lay.addWidget(self.content_area)
-        self.__toggled(toggled)
-
-    def addLeftWidget(self, ws):
-        if not isinstance(ws, (tuple, list)):
-            ws = [ws]
-        for w in ws:
-            self.toggle_button.addLeftWidget(w)
-
-    def addRightWidget(self, ws):
-        if not isinstance(ws, (tuple, list)):
-            ws = [ws]
-        for w in ws:
-            self.toggle_button.addRightWidget(w)
-
-    def __toggled(self, checked):
-        self.toggle_button.setChecked(checked)
-        self.content_area.toggle(checked)
-
-    @property
-    def internalLayout(self):
-        return self.content_area.internalLayout
-
-
 def createfoldgrid(
     grid,
     title,
@@ -3858,36 +3834,46 @@ def createfoldgrid(
     parent=None,
     leftwidget=None,
     switch=None,
-    fullheight=False,
 ):
 
     def __(grid, internallayoutname, parent, lay: QLayout):
         if callable(grid):
             grid = grid()
         w, do = makegrid(grid, delay=True)
-        # 卡片内网格零边距（边距由卡片自身提供）
+        # 卡片内网格零边距（边距由内容面板提供）
         w.layout().setContentsMargins(0, 0, 0, 0)
         lay.addWidget(w)
         if internallayoutname:
             setattr(parent, internallayoutname, w.layout())
         do()
 
-    toggled = d[k] if d else False
-    box = CollapsibleBoxWithButton(
-        functools.partial(__, grid, internallayoutname, parent),
+    # 懒构建：grid 为 callable 时首次展开才构建
+    container = QWidget()
+    containerlay = QVBoxLayout(container)
+    containerlay.setContentsMargins(0, 0, 0, 0)
+    built = False
+
+    def __onchanged(v):
+        nonlocal built
+        if v and not built:
+            built = True
+            __(grid, internallayoutname, parent, containerlay)
+
+    exp = makeexpander(
         title,
-        toggled=toggled,
-        fullheight=fullheight,
+        leading=leftwidget,
+        trailing=switch,
+        content=container,
+        pad=switch is not None,
+        expandedchanged=__onchanged,
     )
-    if leftwidget:
-        box.addLeftWidget(leftwidget())
-    if switch is not None:
-        if callable(switch):
-            switch = switch()
-        box.addRightWidget(switch)
+    # 兼容 llama.cpp Launcher 的直插用法（internalLayout.add/removeWidget）
+    exp.internalLayout = containerlay
     if d:
-        box.toggled.connect(functools.partial(d.__setitem__, k))
-    return box
+        exp.expandedChanged.connect(functools.partial(d.__setitem__, k))
+        if d.get(k):
+            exp.setExpanded(True)
+    return exp
 
 
 class SClickableLabel(QLabel):

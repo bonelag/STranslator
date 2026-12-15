@@ -994,5 +994,12 @@
     "ovlAdaptiveSize": "Preserve source text size",
     "文本与排版": "Text a rozvržení",
     "颜色与外观": "Barva a vzhled",
-    "ovlCaptureProtection": "Ochrana před zachycením obrazovky"
+    "ovlCaptureProtection": "Ochrana před zachycením obrazovky",
+    "顺序": "Pořadí",
+    "原地显示翻译": "Překlad na místě",
+    "边框": "Rámeček",
+    "左上": "Vlevo nahoře",
+    "右上": "Vpravo nahoře",
+    "中上": "Nahoře ve středu",
+    "鼠标穿透范围框": "Klikání skrz rámeček"
 }

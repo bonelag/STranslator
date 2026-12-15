@@ -42,7 +42,8 @@ from myutils.utils import (
 from language import Languages
 from myutils.wrapper import threader, tryprint
 from gui.showword import searchwordW
-from myutils.hwnd import getExeIcon, getcurrexe
+from myutils.hwnd import getExeIcon
+from NativeUtils import getcurrexe
 from textio.textsource.copyboard import copyboard
 from textio.textsource.texthook import texthook
 from textio.textsource.ocrtext import ocrtext
@@ -175,6 +176,14 @@ class BASEOBJECT(QObject):
     llamacppposttask = pyqtSignal(str, object)
     wheelhistory = pyqtSignal(int)
     switchdisplayengine = pyqtSignal(str)
+    # OCR 选框右键菜单切换 原地显示翻译 -> 同步设置页开关（btn.setChecked）
+    ocr_inplace_switch = pyqtSignal(bool)
+    # 原地显示翻译 样式（背景色/文字色/对齐）任一侧修改 -> 同步另一侧控件
+    ocr_style_sync = pyqtSignal(str)
+    # 范围框右键菜单切换 鼠标穿透 -> 同步设置页开关（btn.setChecked）
+    ocr_mousetransp_sync = pyqtSignal(bool)
+    # 主窗口右键菜单切换 附加浏览器插件 -> 同步设置页引擎卡里的开关
+    webview_loadext_sync = pyqtSignal(bool)
 
     def connectsignal(self, signal: pyqtBoundSignal, callback):
         if signal in self.__cachesignal:
@@ -399,7 +408,7 @@ class BASEOBJECT(QObject):
                 self.translation_ui.refreshtooliconsignal.emit()
                 try:
                     if self.autoswitchgameuid:
-                        gameuid, _ = findgameuidofpath(windows.GetProcessFileName(_pid))
+                        gameuid, _ = findgameuidofpath(NativeUtils.GetProcessFileName(_pid))
                         if gameuid:
                             self.gameuid = gameuid
                 except:
@@ -1269,6 +1278,17 @@ class BASEOBJECT(QObject):
                         translatorsetting.pop(key)
                     except:
                         pass
+            # 清理 rank 中已不存在的引擎项（如被删除的多实例 uuid）：它们
+            # 不会被 commonloader_warp 移除（只遍历存在的引擎），却一直占着
+            # 优先级序号，使自动切换条件 thisp==max(thisps) 永不成立
+            rankkey = {
+                "cishu": "cishuvisrank",
+                "fanyi": "fix_translate_rank_rank",
+            }.get(fanyiorcishu)
+            if rankkey:
+                for key in list(globalconfig[rankkey]):
+                    if key not in globalconfig[fanyiorcishu]:
+                        globalconfig[rankkey].remove(key)
             for key in globalconfig[fanyiorcishu]:
                 self.commonloader_warp(fanyiorcishu, dictobject, initmethod, key)
 

@@ -1,5 +1,5 @@
 from qtsymbols import *
-import functools, gobject, NativeUtils, uuid, windows, shutil, time, math
+import functools, gobject, NativeUtils, uuid, shutil, time, math, os, windows
 from myutils.config import globalconfig, _TR, saveallconfig
 from myutils.hwnd import grabwindow
 from traceback import print_exc
@@ -9,6 +9,12 @@ from myutils.utils import (
     unsupportkey,
     selectdebugfile,
     checkmd5reloadmodule,
+)
+from myutils.gamepad import (
+    is_gamepad_keystring,
+    parse_gamepad_keystring,
+    register_gamepad_hotkey,
+    unregister_gamepad_hotkey,
 )
 from gui.specialwidget import KeyPressDetector
 from gui.usefulwidget import (
@@ -72,6 +78,10 @@ def createreloadablewrapper(self, name):
         gobject.base.safeinvokefunction.emit(module.OnHotKeyClicked)
     except:
         print_exc()
+
+
+def myhotkeyscriptexists(name):
+    return os.path.exists(gobject.getconfig("myhotkeys/{}.py".format(name)))
 
 
 liandianqi_stoped = True
@@ -217,7 +227,8 @@ def safesaveall():
 def registrhotkeys(self):
     self.referlabels = {}
     self.referlabels_data = {}
-    self.registok = {}
+    # 键盘: NativeUtils 的 uid；手柄: ("gamepad", uid)
+    self.registok: "dict[str, int | tuple[str, int]]" = {}
     self.bindfunctions = {
         "croprecord": lambda: gobject.base.searchwordW.ankiwindow.recordvediohotkeycallback(True),
         "recordwindow": lambda: gobject.base.searchwordW.ankiwindow.recordvediohotkeycallback(False),
@@ -250,6 +261,7 @@ def registrhotkeys(self):
         "_13": lambda: gobject.base.translation_ui.clickRange_signal.emit(),
         "_14": gobject.base.translation_ui.showhide_signal.emit,
         "_14_1": gobject.base.translation_ui.clear_signal_1.emit,
+        "cleartext": gobject.base.translation_ui.clear_text_signal.emit,
         "_15": gobject.base.translation_ui.bindcropwindow_signal.emit,
         "_16": gobject.base.translation_ui.showhideuisignal.emit,
         "_17": gobject.base.translation_ui.quitf_signal.emit,
@@ -258,9 +270,7 @@ def registrhotkeys(self):
         "41": lambda: gobject.base.translation_ui.fullsgame_signal.emit(False),
         "42": lambda: gobject.base.translation_ui.fullsgame_signal.emit(True),
         "_26": gobject.base.translation_ui.ocr_once_signal.emit,
-        "_26_1": lambda: gobject.base.translation_ui.ocr_do_function(
-            gobject.base.translation_ui.ocr_once_follow_rect
-        ),
+        "_26_1": gobject.base.translation_ui.ocr_once_follow_hotkey_function,
         "_28": lambda: NativeUtils.ClipBoard.setText(gobject.base.currenttranslate),
         "_29": lambda: gobject.base.searchwordW.ankiwindow.recordbtn1.click(),
         "_30": lambda: gobject.base.searchwordW.ankiwindow.recordbtn2.click(),
@@ -294,6 +304,8 @@ def registrhotkeys(self):
     }
 
     for name in globalconfig["myquickkeys"]:
+        if not myhotkeyscriptexists(name):
+            continue
         self.bindfunctions[name] = functools.partial(
             createreloadablewrapper, self, name
         )
@@ -321,6 +333,7 @@ hotkeys = [
             "_17",
             "53",
             "45",
+            "cleartext",
             "50",
             "giveupfocus",
         ],
@@ -399,6 +412,7 @@ def _customnamelabel(tree, item, name):
                 return
             globalconfig["quick_setting"]["all"][name]["name"] = title
             bl.setText(title)
+            tree._a11yname(item, 2, title)  # 无障碍文本同步
 
     bl.clicked.connect(clickmenu)
     return bl
@@ -410,6 +424,7 @@ def _fillkeyrow(tree, host, item, name, doc=True, custom=False):
     custom 行的名称可点菜单重命名/删除。"""
     item.setData(0, Qt.ItemDataRole.UserRole, name)
     d = globalconfig["quick_setting"]["all"][name]
+    tree._a11yname(item, 2, d["name"])  # 重命名经 _customnamelabel 同步
     if custom:
         namew = _customnamelabel(tree, item, name)
         docw = None
@@ -444,7 +459,7 @@ def _fillkeyrow(tree, host, item, name, doc=True, custom=False):
 class HotkeyListTree(FluentSettingTree):
     """快捷键行列表（无分组、无标题四列）：查词窗口的快捷键页复用。"""
 
-    def __init__(self, host, names, doc=True, parent=None):
+    def __init__(self, host, names, doc=True, parent=None, custom=False):
         super().__init__(parent, titles=None, draggable=False)
         self._host = host
         self._customroot = None
@@ -452,7 +467,7 @@ class HotkeyListTree(FluentSettingTree):
         for name in names:
             item = QTreeWidgetItem()
             self.addTopLevelItem(item)
-            _fillkeyrow(self, host, item, name, doc=doc)
+            _fillkeyrow(self, host, item, name, doc=doc, custom=custom)
 
 
 class _CustomKeyTree(HotkeyListTree):
@@ -460,8 +475,10 @@ class _CustomKeyTree(HotkeyListTree):
     删除）+ 末尾 + 行点击追加。"""
 
     def __init__(self, host, parent=None):
-        super().__init__(host, globalconfig["myquickkeys"], doc=False,
-                         parent=parent)
+        names = [
+            _ for _ in globalconfig["myquickkeys"] if myhotkeyscriptexists(_)
+        ]
+        super().__init__(host, names, doc=False, parent=parent, custom=True)
         self._addplusrow()
 
     # ---- + 行追加 ----
@@ -553,9 +570,17 @@ def regist_or_not_key(self, name, _=None):
     maybesetreferlabels(self, name, "")
 
     if name in self.registok:
-        NativeUtils.UnRegisterHotKey(self.registok[name])
+        old = self.registok.pop(name)
+        if isinstance(old, tuple) and old[0] == "gamepad":
+            unregister_gamepad_hotkey(old[1])
+        else:
+            NativeUtils.UnRegisterHotKey(old)
     __: dict = globalconfig["quick_setting"]["all"].get(name)
     if not __:
+        return
+    if (name in globalconfig["myquickkeys"]) and (
+        not myhotkeyscriptexists(name)
+    ):
         return
     keystring = __.get("keystring")
     if (not keystring) or (
@@ -565,6 +590,25 @@ def regist_or_not_key(self, name, _=None):
             and not gobject.tempconfig.get("disableothers", False)
         )
     ):
+        return
+
+    if is_gamepad_keystring(keystring):
+        try:
+            mask = parse_gamepad_keystring(keystring)
+        except ValueError as e:
+            maybesetreferlabels(self, name, ("不支持的键位_") + str(e))
+            return
+        # 轮询线程触发；与键盘热键(WM_HOTKEY)一致，推回主线程执行并 print_exc
+        uid = register_gamepad_hotkey(
+            mask,
+            functools.partial(
+                gobject.base.safeinvokefunction.emit, self.bindfunctions[name]
+            ),
+        )
+        if not uid:
+            maybesetreferlabels(self, name, ("快捷键冲突"))
+        else:
+            self.registok[name] = ("gamepad", uid)
         return
 
     try:

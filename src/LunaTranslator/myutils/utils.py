@@ -125,6 +125,13 @@ def __cishu_exits(cishu):
 
 
 def cishuexits(cishu, only_copy=False):
+    # 实例复制（不拷引擎文件）：带 copyfrom 的实例回溯到原型的引擎模块
+    cp = globalconfig["cishu"].get(cishu, {}).get("copyfrom")
+    if cp:
+        _ = __cishu_exits(cp)
+        if _ is None:
+            return None
+        return ("cishu." if _ == 0 else "copyed.") + cp
     _ = __cishu_exits(cishu)
     if _ is None:
         return None
@@ -1035,6 +1042,9 @@ class APIType:
     class mistral(openai):
         pass
 
+    class deepseek(openai):
+        pass
+
     class zhipuocr:
         pass
 
@@ -1061,6 +1071,8 @@ class APIType:
             self._value_ = APIType.cohere
         elif url.startswith("https://api.mistral.ai"):
             self._value_ = APIType.mistral
+        elif "api.deepseek.com" in url:
+            self._value_ = APIType.deepseek
         elif url == "https://open.bigmodel.cn/api/paas/v4/files/ocr":
             self._value_ = APIType.zhipuocr
         else:
@@ -1163,7 +1175,7 @@ def common_list_models(
         raise Exception(resp)
 
 
-def common_create_gpt_data(config: dict, message, extrabody):
+def common_create_gpt_data(config: dict, message, extrabody, apitype: APIType = None):
 
     data = dict(
         model=config["model"],
@@ -1186,8 +1198,9 @@ def common_create_gpt_data(config: dict, message, extrabody):
         data.update(top_p=config["top_p"])
     if config.get("reasoning_effort_use", False):
         data.update(reasoning_effort=config["reasoning_effort"])
-    if config.get("thinking.type.use", False):
-        data.update(thinking={"type": config.get("thinking.type", "disabled")})
+    if apitype == APIType.deepseek:
+        # deepseek V3.1+ 默认开启思考（慢且贵），翻译固定关闭
+        data.update(thinking={"type": "disabled"})
     if extrabody:
         data.update(extrabody)
     return data

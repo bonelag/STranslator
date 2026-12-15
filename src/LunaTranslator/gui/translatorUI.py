@@ -16,6 +16,7 @@ from myutils.config import (
     translatorsetting,
 )
 from textio.textsource.texthook import texthook
+from gui.setting.about import get_about_info
 from myutils.magpie_builtin import MagpieBuiltin, AdapterService
 from myutils.ocrutil import ocr_run, imageCut
 from myutils.mecab import WordSegResult
@@ -27,7 +28,8 @@ from myutils.utils import (
     find_or_create_uid,
     str2rgba,
 )
-from myutils.hwnd import mouseselectwindow, grabwindow, getExeIcon, getcurrexe
+from myutils.hwnd import grabwindow, getExeIcon
+from NativeUtils import getcurrexe
 from myutils.updater import doupdate
 from gui.qevent import TransparentChangedEvent
 from gui.dialog_memory import dialog_memory
@@ -62,6 +64,7 @@ class TranslatorWindow(resizableframeless):
     clickRange_signal = pyqtSignal()
     showhide_signal = pyqtSignal()
     clear_signal_1 = pyqtSignal()
+    clear_text_signal = pyqtSignal()
     bindcropwindow_signal = pyqtSignal()
     fullsgame_signal = pyqtSignal(bool)
     quitf_signal = pyqtSignal()
@@ -242,7 +245,7 @@ class TranslatorWindow(resizableframeless):
             if flag:
                 self.show_()
         elif globalconfig.get("autodisappear_which", 0) == 1:
-            if globalconfig["disappear_delay"] == 0:
+            if globalconfig.get("disappear_delay", 5) == 0:
                 if self.isMouseHover:
                     self.translate_text.textbrowser.setVisible(True)
             else:
@@ -328,7 +331,7 @@ class TranslatorWindow(resizableframeless):
             if globalconfig.get("autodisappear", False):
                 if self.autohidestart and (
                     time.time() - self.lastrefreshtime
-                    >= globalconfig["disappear_delay"]
+                    >= globalconfig.get("disappear_delay", 5)
                 ):
                     if globalconfig.get("autodisappear_which", 0) == 0:
                         self.hide_()
@@ -380,6 +383,25 @@ class TranslatorWindow(resizableframeless):
             self.ocr_do_function(rect, img)
 
         rangeselct_function(ocroncefunction, hideshow=True)
+
+    def ocr_once_hotkey_function(self):
+        """快捷键的进行一次OCR。"""
+        self.ocr_once_function()
+
+    @threader
+    def ocr_once_follow_function(self):
+        """再次进行OCR：上次位置重新截当前画面再走一遍。"""
+        rect = self.ocr_once_follow_rect
+        if not rect:
+            return
+        self.ocr_do_function(rect)
+
+    def ocr_once_follow_hotkey_function(self):
+        """快捷键的再次进行OCR。"""
+        self.ocr_once_follow_function()
+
+    def ocr_once_click(self, is_left):
+        self.ocr_once_function()
 
     @threader
     def simulate_key_ctrl(self):
@@ -611,10 +633,16 @@ class TranslatorWindow(resizableframeless):
                 "open_game_setting",
                 lambda: opengamesettings(gobject.base.gameuid, 1),
             ),
-            ("ocr_once", self.ocr_once_signal.emit),
+            (
+                "ocr_once_1",
+                buttonfunctions(
+                    clicked=lambda: self.ocr_once_click(True),
+                    rightclick=lambda: self.ocr_once_click(False),
+                ),
+            ),
             (
                 "ocr_once_follow",
-                lambda: self.ocr_do_function(self.ocr_once_follow_rect),
+                lambda: self.ocr_once_follow_function(),
             ),
             ("minmize", self.hide_),
             ("quit", self.close),
@@ -758,13 +786,12 @@ class TranslatorWindow(resizableframeless):
 
     def checksettop(self):
         def __magpid():
+            # 顶层缩放窗口取 pid 即可：原查找的子窗口类
+            # Magpie_ScalingSwapChain 2025-04 已改名 Magpie_Renderer，
+            # 且全屏模式下没有子窗口（渲染窗口=顶层），原查找恒失败
             magwindow = windows.FindWindow(
                 "Window_Magpie_967EB565-6F73-4E94-AE53-00CC42592A22", None
             )
-            if magwindow:
-                magwindow = windows.FindWindowEx(
-                    magwindow, None, "Magpie_ScalingSwapChain", None
-                )
             if magwindow:
                 return windows.GetWindowThreadProcessId(magwindow)
 
@@ -816,7 +843,7 @@ class TranslatorWindow(resizableframeless):
     def initsignals(self):
         self.hotkeyuse_selectprocsignal.connect(gobject.base.createattachprocess)
         self.displayglobaltooltip.connect(self.displayglobaltooltip_f)
-        self.ocr_once_signal.connect(self.ocr_once_function)
+        self.ocr_once_signal.connect(self.ocr_once_hotkey_function)
         self.displaystatus.connect(self.showstatus)
         self.displaystatusklass.connect(self.showstatus)
         self.showhideuisignal.connect(self.showhideui)
@@ -833,8 +860,9 @@ class TranslatorWindow(resizableframeless):
         self.clear_signal_1.connect(
             lambda: tryprint(gobject.base.textsource.clearrange)()
         )
+        self.clear_text_signal.connect(self.cleartextarea)
         self.bindcropwindow_signal.connect(
-            functools.partial(mouseselectwindow, self.bindcropwindowcallback)
+            functools.partial(NativeUtils.mouseselectwindow, self.bindcropwindowcallback)
         )
         self.quitf_signal.connect(self.close)
         self.fullsgame_signal.connect(self._fullsgame)
@@ -1098,6 +1126,13 @@ class TranslatorWindow(resizableframeless):
             color=SpecialColor.RawTextColor,
         )
 
+    def showabout(self):
+
+        _t = get_about_info()
+        if not globalconfig.get("adaptive_height", True):
+            _t = _t.replace("\n\n", "\n")
+        self.showMarkDown(_t)
+
     def showEvent(self, e):
         super().showEvent(e)
         if not self.firstshow:
@@ -1111,6 +1146,12 @@ class TranslatorWindow(resizableframeless):
         self.enterfunction(2 + globalconfig["disappear_delay_tool"])
         self.autohidedelaythread()
         self.tracewindowposthread()
+        if time.time() - globalconfig.get("lasttime3", 0) > 3600 * 24 * 7:
+            self.showabout()
+            globalconfig["lasttime3"] = time.time()
+        elif time.time() - globalconfig.get("lasttime2", 0) > 3600 * 24 * 1:
+            self.showabout()
+        globalconfig["lasttime2"] = time.time()
 
     def setselectableEx(self):
         globalconfig["selectableEx"] = True
@@ -1312,6 +1353,8 @@ class TranslatorWindow(resizableframeless):
             pass
 
     def bindcropwindowcallback(self, pid, hwnd):
+        if not pid:
+            return  # 右键取消：保持绑定不变
         _pid = os.getpid()
         gobject.base.hwnd = hwnd if pid != _pid else None
 
@@ -1351,7 +1394,6 @@ class TranslatorWindow(resizableframeless):
         self.translate_text.resendcontentsize()
 
     def dynamicextraheight(self):
-
         if self.radiu_valid:
             if globalconfig.get("verticalhorizontal", False):
                 return int(IconLabelX.w())
@@ -1441,6 +1483,12 @@ class TranslatorWindow(resizableframeless):
             windows.SWP_NOMOVE | windows.SWP_NOZORDER | windows.SWP_NOACTIVATE,
         )
 
+    def cleartextarea(self):
+        self.translate_text.clear(False)
+        gobject.base.currenttext = ""
+        if gobject.base.textsource:
+            tryprint(gobject.base.textsource.onclear)()
+
     def textAreaChanged(self, size: QSize):
         # size只有一个维度是准确的，应当根据显示方向来使用其中有效的部分
         if self.translate_text.cleared:
@@ -1524,8 +1572,12 @@ class TranslatorWindow(resizableframeless):
 
         def __():
             # 选取范围后立即直接一次，期间不要让自动之前去瞎跑以免浪费一次。
-            t = gobject.base.textsource.gettextonce()
-            if t:
+            # Capture the selected manager: adding another region must not refresh old ones.
+            source = gobject.base.textsource
+            if source is None or source.ending:
+                return
+            t = source.gettextonce()
+            if t and gobject.base.textsource is source and not source.ending:
                 gobject.base.textgetmethod(t, False)
 
             gobject.base.textsource.stop = False
@@ -1546,7 +1598,6 @@ class TranslatorWindow(resizableframeless):
         gobject.base.textgetmethod(t, is_auto_run=False, isFromHook=isFromHook)
 
     def toolbarhidedelay(self):
-
         self.titlebar.hide()
         self.set_color_transparency()
 
@@ -1661,7 +1712,8 @@ class TranslatorWindow(resizableframeless):
         try:
             if self.fullscreenmanager:
                 self.fullscreenmanager.endX()
-            AdapterService.uninit()
+            if gobject.AdapterServiceInited:
+                AdapterService.uninit()
             gobject.base.isrunning = False
             self.hide()
 

@@ -168,7 +168,7 @@ class _ToolButtonList(FluentSettingTree):
             conf = globalconfig["toolbutton"]["buttons"][k]
             item = QTreeWidgetItem()
             item.setData(0, Qt.ItemDataRole.UserRole, k)
-            self.addTopLevelItem(item)
+            self.addTopLevelItem(item)  # _a11yname 在 t 计算后设置（见下）
 
             def _refreshtoolicon():
                 gobject.base.translation_ui.titlebar.refreshtoolicon()
@@ -203,6 +203,7 @@ class _ToolButtonList(FluentSettingTree):
                 iconbtn,
                 icon2btn if icon2btn is not None else self._slot(iconbtn),
                 center=True))
+            self._a11yname(item, 4, t)
             self.setItemWidget(item, 4, self._cell(
                 D_getdoclink("alltoolbuttons.html#anchor-" + k)(),
                 LLabel(t),
@@ -314,6 +315,14 @@ specialbuttonsettings = {
         True,
         "保存到文件",
         "保存到剪贴板",
+    ),
+    # 进行一次OCR：左/右键哪个触发 原地显示翻译（另一个为普通单次OCR）
+    "ocr_once_1": functools.partial(
+        LeftRightFunctionSetter,
+        "ocr_once_left_inplace",
+        False,
+        "原地显示翻译",
+        "进行一次OCR",
     ),
 }
 

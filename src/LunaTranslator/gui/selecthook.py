@@ -477,7 +477,7 @@ class hookselect(closeashidewindow):
         if self.is_focus_normal and row == self.tttable.currentIndex().row():
             self.getnewsentence(output)
         output = output[:200].replace("\n", " ")
-        colidx = 2 + int(bool(self.embedablenum))
+        colidx = 3
         self.tttable.setRowHidden(row, False)
         self.ttCombomodelmodel.item(row, colidx).setText(output)
 
@@ -485,42 +485,88 @@ class hookselect(closeashidewindow):
         row = self.querykeyindex(key)
         if row == -1:
             return
+        # 被移除的钩子若之前被选取过，须一并从 selectedhook 摘除，
+        # 否则顺序计算（及其长度）仍会把它计入
+        if self.textsource:
+            self.textsource.edit_selectedhook_remove(key)
         self.ttCombomodelmodel.removeRow(row)
         self.solveifembedablenumdecreaseto0(key)
+        self.refreshordercol()
 
     def solveifembedablenumdecreaseto0(self, key):
         embedable = self.saveifembedable.pop(key)
         if not embedable:
             return
         self.embedablenum -= 1
-        if self.embedablenum > 0:
-            return
-        self.currentheader.pop(1)
-        self.ttCombomodelmodel.removeColumn(1)
-        self.ttCombomodelmodel.setHorizontalHeaderLabels(self.currentheader)
+        if self.embedablenum == 0:
+            self.tttable.setColumnHidden(1, True)
 
     def solveifembedablenumincreaseto1(self, key, isembedable):
         self.saveifembedable[key] = isembedable
         if not isembedable:
             return
         self.embedablenum += 1
-        if self.embedablenum != 1:
-            return
+        if self.embedablenum == 1:
+            self.tttable.setColumnHidden(1, False)
 
-        self.currentheader.insert(1, "内嵌")
-        self.ttCombomodelmodel.insertColumn(1, [])
-        self.ttCombomodelmodel.setHorizontalHeaderLabels(self.currentheader)
-        self.tttable.horizontalHeader().setSectionResizeMode(
-            1, QHeaderView.ResizeMode.ResizeToContents
-        )
+    def refreshordercol(self):
+        """“顺序”列（恒为第 4 列，仅显隐不增删）：选中的 hook 数
+        （selectedhook 即选择/显示顺序）≥2 时显示并写入各行选中
+        序号；<2 时隐藏。"""
+        selected = list(getattr(self.textsource, "selectedhook", []))
+        model = self.ttCombomodelmodel
+        want = len(selected) >= 2
+        # 列显隐状态本身即记忆（isColumnHidden），不另设旗标
+        if want == self.tttable.isColumnHidden(4):
+            hdr = self.tttable.horizontalHeader()
+            if want:
+                # 顺序列在表尾，不能吃掉 stretchLastSection 的伸展——
+                # 伸展转交给文本列（第 3 列）；顺序列定宽收窄（表头
+                # 文字宽+少量留白，序号数字比表头窄）
+                hdr.setStretchLastSection(False)
+                hdr.setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
+                self.tttable.setColumnHidden(4, False)
+            else:
+                self.tttable.setColumnHidden(4, True)
+                # 伸展还给文本列（恢复初始的 Interactive+表尾伸展）
+                hdr.setStretchLastSection(True)
+                hdr.setSectionResizeMode(3, QHeaderView.ResizeMode.Interactive)
+                return
+        if self.tttable.isColumnHidden(4):
+            return
+        for row in range(model.rowCount()):
+            key = self.querykeyofrow(row)
+            order = None
+            if key in selected:
+                try:
+                    order = selected.index(key) + 1
+                except ValueError:
+                    pass
+            text = str(order) if order else ""
+            item = model.item(row, 4)
+            if item is None:
+                model.setItem(row, 4, QStandardItem(text))
+            elif item.text() != text:
+                item.setText(text)
 
     def changeprocessclear(self):
-        # self.ttCombo.clear()
+        # 固定五列：显示/内嵌/HOOK/文本/顺序。内嵌、顺序仅按需
+        # setColumnHidden 显隐——列索引恒定，省去各处偏移换算
         self.ttCombomodelmodel.clear()
         self.textOutput.clear()
         self.allres = OrderedDict()
         self.hidesearchhookbuttons()
-        self.currentheader = ["显示", "HOOK", "文本"]
+        self.currentheader = ["显示", "内嵌", "HOOK", "文本", "顺序"]
+        self.ttCombomodelmodel.setHorizontalHeaderLabels(self.currentheader)
+        hdr = self.tttable.horizontalHeader()
+        hdr.setStretchLastSection(True)
+        hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+        hdr.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        hdr.setSectionResizeMode(2, QHeaderView.ResizeMode.Interactive)
+        hdr.setSectionResizeMode(3, QHeaderView.ResizeMode.Interactive)
+        hdr.setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
+        self.tttable.setColumnHidden(1, True)
+        self.tttable.setColumnHidden(4, True)
         self.saveifembedable = {}
         self.embedablenum = 0
         self.embedselectall = {}
@@ -529,17 +575,6 @@ class hookselect(closeashidewindow):
     def addnewhook(self, key, select, isembedable):
         hc, hn, tp = key
 
-        if self.ttCombomodelmodel.rowCount() == 0:
-            self.ttCombomodelmodel.setHorizontalHeaderLabels(self.currentheader)
-            self.tttable.horizontalHeader().setSectionResizeMode(
-                0, QHeaderView.ResizeMode.ResizeToContents
-            )
-            self.tttable.horizontalHeader().setSectionResizeMode(
-                len(self.currentheader) - 1, QHeaderView.ResizeMode.Interactive
-            )
-            self.tttable.horizontalHeader().setSectionResizeMode(
-                len(self.currentheader) - 2, QHeaderView.ResizeMode.Interactive
-            )
         self.solveifembedablenumincreaseto1(key, isembedable)
         selectbutton = getsimpleswitch(
             {1: select}, 1, callback=functools.partial(self.accept, key)
@@ -550,11 +585,11 @@ class hookselect(closeashidewindow):
 
         items = [
             QStandardItem(),
+            QStandardItem(),
             QStandardItem("%s %s %x:%x" % (hn, hc, tp.ctx, tp.ctx2)),
             QStandardItem(),
+            QStandardItem(),
         ]
-        if self.embedablenum:
-            items.insert(1, QStandardItem())
         self.ttCombomodelmodel.insertRow(rown, items)
         items[0].setData(key, self.SaveTextThreadRole)
 
@@ -578,6 +613,7 @@ class hookselect(closeashidewindow):
             self.tttable.setCurrentIndex(rown)
 
         self.tttable.setRowHidden(rown, True)
+        self.refreshordercol()
 
     def _check_tp_using(self, key):
         hc, hn, tp = key
@@ -644,6 +680,82 @@ class hookselect(closeashidewindow):
             for _ in save:
                 savehook_new_data[gobject.base.gameuid]["embedablehook"].remove(_)
 
+    def on_header_clicked(self, section: int):
+        if section == 0:
+            self.sort_by_switch_column(0)
+        elif section == 1 and self.embedablenum:
+            self.sort_by_switch_column(1)
+
+    def sort_by_switch_column(self, col: int):
+        model = self.ttCombomodelmodel
+        row_count = model.rowCount()
+        col_count = model.columnCount()
+        if row_count <= 1 or col >= col_count:
+            return
+
+        priorities = []
+        for row in range(row_count):
+            w = self.tttable.indexWidgetX(row, col)
+            if w is not None and w.isChecked():
+                priorities.append(0)
+            elif w is not None:
+                priorities.append(1)
+            else:
+                priorities.append(2)
+
+        order = sorted(range(row_count), key=priorities.__getitem__)
+        if order == list(range(row_count)):
+            self.tttable.scrollToTop()
+            return
+
+        curr = self.tttable.currentIndex()
+        current_key = self.querykeyofrow(curr) if curr.isValid() else None
+        current_col = curr.column() if curr.isValid() else 0
+
+        self.tttable.setUpdatesEnabled(False)
+        try:
+            row_states = []
+            for row in range(row_count):
+                hidden = self.tttable.isRowHidden(row)
+                widgets = []
+                for col in range(col_count):
+                    wrapper = self.tttable.indexWidget(model.index(row, col))
+                    child = None
+                    if (
+                        wrapper is not None
+                        and wrapper.layout()
+                        and wrapper.layout().count()
+                    ):
+                        child = wrapper.layout().takeAt(0).widget()
+                        if child is not None:
+                            # Detach before takeRow so destroying the cell wrapper keeps MySwitch alive.
+                            child.setParent(None)
+                    widgets.append(child)
+                row_states.append([None, widgets, hidden])
+
+            for row in range(row_count - 1, -1, -1):
+                row_states[row][0] = model.takeRow(row)
+
+            for new_row, old_row in enumerate(order):
+                items, widgets, hidden = row_states[old_row]
+                model.insertRow(new_row, items)
+                for col, w in enumerate(widgets):
+                    if w is not None:
+                        self.tttable.setIndexWidget(model.index(new_row, col), w)
+                        w.show()
+                self.tttable.setRowHidden(new_row, hidden)
+
+            if current_key is not None:
+                new_curr_row = self.querykeyindex(current_key)
+                if new_curr_row != -1:
+                    self.tttable.setCurrentIndex(
+                        model.index(new_curr_row, current_col)
+                    )
+        finally:
+            self.tttable.setUpdatesEnabled(True)
+
+        self.tttable.scrollToTop()
+
     def keyPressEvent__(self, e: QKeyEvent):
         if e.key() in (Qt.Key.Key_Down, Qt.Key.Key_Up):
             curr = self.tttable.currentIndex()
@@ -668,6 +780,8 @@ class hookselect(closeashidewindow):
         self.tttable.setModel(self.ttCombomodelmodel)
         # self.tttable .horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
         self.tttable.horizontalHeader().setStretchLastSection(True)
+        self.tttable.horizontalHeader().setSectionsClickable(True)
+        self.tttable.horizontalHeader().sectionClicked.connect(self.on_header_clicked)
         self.tttable.setSelectionBehavior(
             QAbstractItemView.SelectionBehavior.SelectRows
         )
@@ -1038,10 +1152,14 @@ class hookselect(closeashidewindow):
             directshowcollect = []
             for key in self.textsource.selectedhook:
                 hc, hn, tp = key
+                _ = self.textsource.QueryThreadHistory(tp, True)
+                if not _:
+                    continue
                 directshowcollect.append(
-                    (key, self.textsource.QueryThreadHistory(tp, True))
+                    (key, _)
                 )
             self.textsource.dispatchtextlines(directshowcollect)
+            self.refreshordercol()
         except:
             print_exc()
 

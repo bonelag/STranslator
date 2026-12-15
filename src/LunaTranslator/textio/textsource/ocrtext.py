@@ -5,7 +5,8 @@ import NativeUtils, windows
 from gui.rangeselect import rangeadjust
 from myutils.wrapper import threader
 from myutils.ocrutil import imageCut, ocr_run, ocr_init
-import time, gobject
+import gobject
+
 from qtsymbols import *
 from textio.textsource.textsourcebase import basetext
 from ocrengines.baseocrclass import OCRResultParsed
@@ -54,7 +55,9 @@ def strip_overlay_markers(text: str) -> str:
 class rangemanger:
     def __init__(self, ref: "ocrtext", ranges: "list[rangemanger]"):
         self.ref = ref
-        self.range_ui = rangeadjust(gobject.base.settin_ui, ranges)
+        # 不挂父窗口：挂隐藏的设置窗口时，主窗口原生最小化会连带
+        # 隐藏范围框（Windows 对 owner 链的处理）；无主窗口不受影响
+        self.range_ui = rangeadjust(None, ranges)
         self.savelastimg: cvMat = None
         self.savelastrecimg: cvMat = None
         self.lastocrtime: float = 0
@@ -183,14 +186,16 @@ class ocrtext(basetext):
                 self.newrangeadjustor()
                 self.setrect(QRect(*region))
             return
+        # 原地显示翻译模式下，隐藏范围框 = 仅藏边框（宽度视作 0），框与
+        # 原地译文保持可见；其余模式仍整框隐藏
+        hideborder = (not b) and globalconfig.get("ocr_translation_overlay", False)
         for _ in self.ranges:
-            _.range_ui.setmousetransp(False)
-
             if b:
                 _r = _.range_ui.getrect()
                 if _r:
                     _.range_ui.setrect(_r)
-            else:
+            _.range_ui.set_border_hidden(hideborder)
+            if not b and not hideborder:
                 _.range_ui.hide()
 
     @threader

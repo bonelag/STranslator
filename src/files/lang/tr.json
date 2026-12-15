@@ -994,5 +994,12 @@
     "ovlAdaptiveSize": "Preserve source text size",
     "文本与排版": "Metin ve Düzen",
     "颜色与外观": "Renk ve Görünüm",
-    "ovlCaptureProtection": "Ekran Yakalama Koruması"
+    "ovlCaptureProtection": "Ekran Yakalama Koruması",
+    "顺序": "Sıra",
+    "原地显示翻译": "Yerinde çeviri",
+    "边框": "Kenarlık",
+    "左上": "Sol üst",
+    "右上": "Sağ üst",
+    "中上": "Üst orta",
+    "鼠标穿透范围框": "Aralık kutusu tıklamayı geç"
 }

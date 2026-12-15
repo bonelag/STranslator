@@ -5,7 +5,7 @@ from myutils.hwnd import safepixmap
 from gui.dynalang import LAction, LDialog, LFormLayout
 from gui.usefulwidget import getspinbox, ColorButton
 from traceback import print_exc
-from myutils.wrapper import Singleton_activate
+import weakref
 
 
 class SideGrip(QWidget):
@@ -86,12 +86,6 @@ class Mainw(QMainWindow):
     def gripSize(self):
         return self._gripSize
 
-    def setGripSize(self, size):
-        if size == self._gripSize:
-            return
-        self._gripSize = max(2, size)
-        self.updateGrips()
-
     def updateGrips(self):
         self.setContentsMargins(*[self.gripSize] * 4)
 
@@ -134,8 +128,115 @@ class Mainw(QMainWindow):
         self.updateGrips()
 
 
-@Singleton_activate
-class yangshisetting(LDialog):
+_all_rangeadjusts = weakref.WeakSet()
+
+
+def set_global_mousetransp(b, update_switch=True):
+    """全局设置 鼠标穿透范围框：写配置并应用到所有存活的范围框；
+    update_switch 时同步 OCR 设置页的开关（右键菜单路径）。"""
+    globalconfig["ocrrangemousetransp"] = b
+    for r in list(_all_rangeadjusts):
+        try:
+            r._mousetransp_changed()
+        except RuntimeError:
+            pass
+    if update_switch:
+        gobject.base.ocr_mousetransp_sync.emit(b)
+
+
+def _hover_fill_color():
+    """悬停高亮色（含透明度，用户配置；默认黑 @10%，同原 不透明度）。"""
+    color = QColor(globalconfig.get("ocrrangehovercolor", "#1a000000"))
+    if not color.isValid():
+        color = QColor("#1a000000")
+    return color
+
+
+def add_overlay_style_rows(container):
+    """原地显示翻译 的样式子项（背景颜色/文字颜色/对齐，每行一个卡
+    子项）——OCR 设置的原地显示翻译折叠卡与选框右键菜单的样式飞层
+    共用；任一侧修改经 ocr_style_sync 信号同步另一侧的控件（弱引用，
+    控件销毁后跳过）。container 须支持 addContentWidget。"""
+    import weakref
+
+    def setstyle():
+        getattr(gobject.base.textsource, "setstyle", lambda: None)()
+
+    def onchanged(key):
+        def _(_val):
+            setstyle()
+            gobject.base.ocr_style_sync.emit(key)
+
+        return _
+
+    def syncfrom(key, w, default):
+        ref = weakref.ref(w)
+
+        def _(k):
+            if k != key:
+                return
+            w = ref()
+            if w is None:
+                return
+            w.blockSignals(True)
+            try:
+                if isinstance(w, ColorButton):
+                    w.setSelectedColor(
+                        QColor(globalconfig.get(key, default) or default)
+                    )
+                else:
+                    w.setCurrentData(globalconfig.get(key, default))
+            finally:
+                w.blockSignals(False)
+
+        gobject.base.ocr_style_sync.connect(_)
+
+    def row(label, w):
+        r = QWidget()
+        lay = QHBoxLayout(r)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.addWidget(LLabel(label))
+        lay.addStretch(1)
+        lay.addWidget(w)
+        container.addContentWidget(r)
+
+    bgbtn = ColorButton(
+        None,
+        globalconfig,
+        "ocr_translation_overlay_background",
+        callback=onchanged("ocr_translation_overlay_background"),
+        alpha=True,
+        tips="背景颜色",
+        default="#ffffffff",
+    )
+    syncfrom("ocr_translation_overlay_background", bgbtn, "#ffffffff")
+    row("背景颜色", bgbtn)
+    textbtn = ColorButton(
+        None,
+        globalconfig,
+        "ocr_translation_overlay_textcolor",
+        callback=onchanged("ocr_translation_overlay_textcolor"),
+        tips="文字颜色",
+        default="#000000",
+    )
+    syncfrom("ocr_translation_overlay_textcolor", textbtn, "#000000")
+    row("文字颜色", textbtn)
+    aligncombo = getsimplecombobox(
+        ["左上", "右上", "中上", "居中"],
+        globalconfig,
+        "ocr_translation_overlay_alignment",
+        internal=["topleft", "topright", "topcenter", "center"],
+        callback=onchanged("ocr_translation_overlay_alignment"),
+        default="topleft",
+    )
+    syncfrom("ocr_translation_overlay_alignment", aligncombo, "topleft")
+    row("对齐", aligncombo)
+
+
+class yangshisetting(PopupWidget):
+    """样式飞层（右键菜单-样式）：鼠标悬停/边框/原地显示翻译 三张卡，
+    在光标处弹出，点外部关闭。"""
+
     def __init__(self, p):
         super().__init__(p, Qt.WindowType.WindowCloseButtonHint)
         self.setWindowTitle("样式")
@@ -246,6 +347,7 @@ class rangeadjust(Mainw):
         self._ready = False
         self._mousetransp = False
         self.__isfocus = False
+        self._borderhidden = False
         self.ranges: list = ranges
         self.traceoffsetsignal.connect(self.traceoffset)
         self.label = QLabel(self)
@@ -291,6 +393,11 @@ class rangeadjust(Mainw):
         mousetransp.setCheckable(True)
         mousetransp.setChecked(self._mousetransp)
         menu.addAction(mousetransp)
+        menu.addSeparator()
+        style = LAction("样式", menu)
+        menu.addAction(style)
+        menu.addSeparator()
+        close = LAction("关闭", menu)
         menu.addAction(close)
         action = menu.exec(QCursor.pos())
         if action == multiregion:
@@ -300,11 +407,8 @@ class rangeadjust(Mainw):
                 gobject.base.textsource.leaveone()
         elif action == style:
             yangshisetting(self)
-        elif focus is not None and action == focus:
-            self.isfocus = focus.isChecked()
-            gobject.base.translation_ui.startTranslater()
         elif action == mousetransp:
-            self.setmousetransp(mousetransp.isChecked())
+            set_global_mousetransp(mousetransp.isChecked())
         elif action == close:
             self._rect = QRect()
             self.isfocus = False
@@ -314,8 +418,8 @@ class rangeadjust(Mainw):
         hwnd = int(self.winId())
         if not hwnd:
             return
-        # 鼠标穿透或透明度为 0 时，仅保留四条边框可响应鼠标，内部鼠标穿透。
-        if self._mousetransp or globalconfig.get("ocrrangealpha", 0.1) == 0:
+        # 鼠标穿透或悬停高亮全透明时，仅保留四条边框可响应鼠标，内部鼠标穿透。
+        if self._mousetransp or _hover_fill_color().alpha() == 0:
             geo = self.geometry()
             if geo.width() > 0 and geo.height() > 0:
                 border = round(
@@ -325,25 +429,37 @@ class rangeadjust(Mainw):
                     )
                     * self.devicePixelRatioF()
                 )
-                windows.WindowRgn.set_frame(
-                    hwnd, geo.width(), geo.height(), border
+                NativeUtils.SetWindowFrameRgn(
+                    int(hwnd), geo.width(), geo.height(), border
                 )
         else:
-            windows.WindowRgn.clear(hwnd)
+            NativeUtils.ClearWindowRgn(int(hwnd))
 
-    def setmousetransp(self, b):
-        self._mousetransp = b
-        if b:
+    @property
+    def _mousetransp(self):
+        # 全局设置（右键菜单 / OCR 设置页共用），跨范围框恒定生效
+        return globalconfig.get("ocrrangemousetransp", False)
+
+    def _mousetransp_changed(self):
+        if self._mousetransp:
             # 穿透模式下不显示悬停半透明高亮，避免边框内侧出现额外半透明带
             self.drag_label.setStyleSheet("background-color:none")
         if getattr(self, "_ready", False):
             self._updateWindowRgn()
 
+    def set_border_hidden(self, hidden: bool):
+        """仅藏边框（原地显示翻译模式的 隐藏范围框）：边框宽度视为 0，
+        框与原地译文保持可见；不影响选区（截图矩形不变）。"""
+        if self._borderhidden == hidden:
+            return
+        self._borderhidden = hidden
+        self.setstyle()
+
     def setstyle(self):
         self.label.setStyleSheet(
             " border:%spx solid %s; background-color: rgba(0,0,0, %s); border-radius:0;"
             % (
-                globalconfig.get("ocrrangewidth", 1),
+                0 if self._borderhidden else globalconfig.get("ocrrangewidth", 1),
                 "red" if self.isfocus else globalconfig.get("ocrrangecolor", "#000000"),
                 1 / 255,
             )
@@ -390,9 +506,8 @@ class rangeadjust(Mainw):
         if self._mousetransp:
             return
         self.drag_label.setStyleSheet(
-            "background-color:rgba(0,0,0, {})".format(
-                globalconfig.get("ocrrangealpha", 0.1)
-            )
+            "background-color: %s;" % _hover_fill_color().name(
+                QColor.NameFormat.HexArgb)
         )
 
     def leaveEvent(self, _):

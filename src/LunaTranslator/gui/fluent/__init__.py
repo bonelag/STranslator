@@ -6,30 +6,16 @@ QueuedConnection 进入（不在组合框弹出的关闭序列中同步执行）
 """
 
 from qtsymbols import (
-    QApplication, QColor, QFont, QTimer, isqt5,
+    QApplication, QColor, QFont, QTimer,
     QEvent, QObject, QMenu, Qt, QWidget,
     QLineEdit, QPlainTextEdit, QTextEdit, QComboBox,
 )
 
-if isqt5:
-    from PyQt5.QtCore import QCoreApplication
 
 import ctypes
-import os
 from winreg import ConnectRegistry, OpenKey, QueryValueEx, HKEY_CURRENT_USER
 
 _applied_key = None
-_plugin_path_done = False
-
-
-def _ensure_plugin_path():
-    global _plugin_path_done
-    if _plugin_path_done:
-        return
-    _plugin_path_done = True
-    path = os.path.abspath("files/plugins")
-    if os.path.isdir(path):
-        QCoreApplication.addLibraryPath(path)
 
 
 def get_windows_accent_color():
@@ -70,7 +56,6 @@ def apply_fluent_style(dark):
     if _applied_key == key:
         return
 
-    _ensure_plugin_path()
     app.setProperty("_q_colorscheme", 1 if dark else 0)
     app.setStyle("FluentUI3")
 
@@ -160,12 +145,13 @@ def _install_exec_menu_gate():
             if ev.type() != QEvent.ContextMenu:
                 return False
             target = watched
+            if not isinstance(target, QWidget):
+                return False
             # QPlainTextEdit/QTextEdit 是滚动区：真实右键事件落在其
             # viewport 子件上（viewport 的 parent 即编辑器本体）
-            if isinstance(target, QWidget):
-                parent = target.parentWidget()
-                if isinstance(parent, (QPlainTextEdit, QTextEdit)):
-                    target = parent
+            parent = target.parentWidget()
+            if isinstance(parent, (QPlainTextEdit, QTextEdit)):
+                target = parent
             if target.contextMenuPolicy() != Qt.ContextMenuPolicy.DefaultContextMenu:
                 return False
             menu = None

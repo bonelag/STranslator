@@ -994,5 +994,12 @@
     "ovlAdaptiveSize": "Preserve source text size",
     "文本与排版": "Tekst i układ",
     "颜色与外观": "Kolor i wygląd",
-    "ovlCaptureProtection": "Ochrona przed zrzutem ekranu"
+    "ovlCaptureProtection": "Ochrona przed zrzutem ekranu",
+    "顺序": "Kolejność",
+    "原地显示翻译": "Tłumaczenie na miejscu",
+    "边框": "Obramowanie",
+    "左上": "Do lewej u góry",
+    "右上": "Do prawej u góry",
+    "中上": "Na środku u góry",
+    "鼠标穿透范围框": "Klikanie przez ramkę"
 }

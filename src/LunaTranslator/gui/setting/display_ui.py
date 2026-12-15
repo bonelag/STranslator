@@ -19,7 +19,7 @@ from gui.usefulwidget import (
     D_getIconSwitch,
     NoWheelSlider,
 )
-from gui.fluent.expander import ExExpander
+from gui.fluent.expander import makeexpander
 from gui.dynalang import LLabel
 
 
@@ -167,15 +167,29 @@ def __rs():
         dic=ui_settings,
         kRdf=0,
     )
-    return getboxlayout(
-        [
-            "窗口特效",
-            lay,
-            "",
-            getsmalllabel("圆角"),
-            spin,
-        ]
-    )
+
+    # 卡内标签字体与单行卡一致（15px）——createsomecontrols 里的
+    # 阴影/使用系统圆角等 getsmalllabel 是默认字号
+    def _setlabelfont(item):
+        if isinstance(item, QLayout):
+            for i in range(item.count()):
+                _it = item.itemAt(i)
+                if _it.widget():
+                    _setlabelfont(_it.widget())
+                elif _it.layout():
+                    _setlabelfont(_it.layout())
+        elif isinstance(item, QLabel):
+            _f = item.font()
+            _f.setPixelSize(15)
+            item.setFont(_f)
+
+    for _ in (lay, spin):
+        _setlabelfont(_)
+    yuanjiaolbl = getsmalllabel("圆角")()
+    _setlabelfont(yuanjiaolbl)
+    # 与页面其他行同款卡片（高度/边距/标题字体）。fill=True：标题紧挨
+    # 特效下拉，下拉与圆角组之间留 stretch
+    return makecardrow("窗口特效", lay, 1, yuanjiaolbl, spin, fill=True)
 
 
 def switch_darklight():
@@ -189,30 +203,17 @@ def uisetting(self):
     # 隐藏目标下拉的初值回调会引用 self.disappear_delay
     delay = createdynamicdelay(self)
     target = createdynamicswitch(self)
-    autohideexp = ExExpander()
-    header = QWidget()
-    hlay = QHBoxLayout(header)
-    hlay.setContentsMargins(0, 12, 0, 12)
-    hlay.setSpacing(8)
-    titlelabel = LLabel("自动隐藏")
-    titlefont = titlelabel.font()
-    titlefont.setPixelSize(15)
-    titlelabel.setFont(titlefont)
-    hlay.addWidget(titlelabel)
-    hlay.addStretch(1)
-    hlay.addWidget(D_getsimpleswitch(globalconfig, "autodisappear", default=False)())
-    autohideexp.setHeaderWidget(header)
-    autohideexp.addContentWidget(getboxwidget(["隐藏目标", 1, target]))
-    autohideexp.addContentWidget(getboxwidget(["隐藏延迟_(s)", 1, delay]))
+    autohideexp = makeexpander(
+        "自动隐藏",
+        trailing=D_getsimpleswitch(globalconfig, "autodisappear", default=False),
+        content=[
+            getboxwidget(["隐藏目标", 1, target]),
+            getboxwidget(["隐藏延迟_(s)", 1, delay]),
+        ],
+    )
 
     __ = mainuisetting(self) + [
-        [
-            dict(
-                type="grid",
-                card=True,
-                grid=([__rs],),
-            )
-        ],
+        [(__rs(), 0)],
         [
             (
                 makecardrow(
@@ -280,7 +281,7 @@ def createdynamicswitch(self):
     def __(x):
         self.disappear_delay.setMinimum([1, 0][x])
         globalconfig["disappear_delay"] = max(
-            globalconfig["disappear_delay"], [1, 0][x]
+            globalconfig.get("disappear_delay", 5), [1, 0][x]
         )
 
     return D_getsimplecombobox(
@@ -298,6 +299,7 @@ def createdynamicdelay(self):
         100,
         globalconfig,
         "disappear_delay",
+        default=5,
     )()
     return self.disappear_delay
 

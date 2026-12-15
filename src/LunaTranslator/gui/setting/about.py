@@ -19,13 +19,12 @@ from gui.usefulwidget import (
     getboxwidget,
     LinkLabel,
     SClickableLabel,
-    VisLFormLayout,
     makecardrow,
     getsimplecombobox,
 )
 from gui.dynalang import LLabel
 from gui.fluent.card import make_trailing_combo, make_card_contents
-from gui.fluent.expander import ExExpander
+from gui.fluent.expander import ExExpander, makeexpander
 from gui.fluent import repolish_style
 from gui.setting.display_ui import switch_darklight
 from language import UILanguages, Languages
@@ -136,26 +135,6 @@ def updatexx(self):
             "",
         ]
     )
-
-
-def progress___(self):
-
-    downloadprogress = QProgressBar(self)
-    downloadprogress.setRange(0, 10000)
-    downloadprogress.setAlignment(
-        Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
-    )
-    self.downloadprogress = downloadprogress
-    return downloadprogress
-
-
-def _progresssignal4(
-    updatelayout: VisLFormLayout, downloadprogress: QProgressBar, text, val
-):
-    downloadprogress.setValue(val)
-    downloadprogress.setFormat(text)
-    if (val or text) and globalconfig.get("autoupdate", True):
-        updatelayout.setRowVisible(2, True)
 
 
 class MDLabel(LinkLabel):
@@ -501,85 +480,21 @@ def setTab_about(self: QWidget, basel):
     self.downloadprogress.setVisible(False)
     version_link = createversionlabel()
 
-    # 自动更新进度回调
+    # 自动更新折叠卡（子项 = 最新版本）
+
+    updateexp = makeexpander(
+        "自动更新",
+        trailing=update_switch,
+        content=[getboxwidget(["最新版本", 1, version_link]), self.downloadprogress],
+    )
+    updateexp.setContentPanelVisible(self.downloadprogress, False)
+    # 自动更新进度回调（进度条是折叠卡子项，连带面板显隐）——须在
+    # updateexp 创建后连接：connectsignal 对缓存信号会立即回调
     gobject.base.connectsignal(
         gobject.base.progresssignal4,
         lambda text, val: _progresssignal4_card(
-            self.downloadprogress, text, val),
+            updateexp, self.downloadprogress, text, val),
     )
-
-    # 自动更新折叠卡（子项 = 最新版本）
-
-    updateexp = ExExpander()
-    updateheader = QWidget()
-    uhlay = QHBoxLayout(updateheader)
-    uhlay.setContentsMargins(0, 12, 0, 12)
-    uhlay.setSpacing(8)
-    utitlelabel = LLabel("自动更新")
-    utitlefont = utitlelabel.font()
-    utitlefont.setPixelSize(15)
-    utitlelabel.setFont(utitlefont)
-    uhlay.addWidget(utitlelabel)
-    uhlay.addStretch(1)
-    uhlay.addWidget(update_switch)
-    updateexp.setHeaderWidget(updateheader)
-    updateexp.addContentWidget(getboxwidget(["最新版本", 1, version_link]))
-
-    # OCR Debug 折叠卡
-    lang = getlanguse()
-    if lang == Languages.Vietnamese:
-        title_debug = "Chế độ debug OCR"
-        lbl_para = "  └─ Hiện viền đoạn"
-        lbl_fill_para = "      └─ Đổ màu nền đoạn"
-        lbl_fill_text_para = "      └─ Đổ màu chữ đoạn"
-        lbl_line = "  └─ Hiện viền dòng"
-        lbl_fill_line = "      └─ Đổ màu nền dòng"
-        lbl_fill_text_line = "      └─ Đổ màu chữ dòng"
-        lbl_show_title = "      └─ Vẽ tiêu đề"
-        lbl_word = "  └─ Hiện viền chữ"
-        lbl_fill_word = "      └─ Đổ màu nền chữ"
-        lbl_fill_text_word = "      └─ Đổ màu chữ của chữ"
-        lbl_detect_font = "  └─ Hiện phông chữ"
-    else:
-        title_debug = "OCR Debug Mode"
-        lbl_para = "  └─ Show Paragraph Border"
-        lbl_fill_para = "      └─ Fill Paragraph Background"
-        lbl_fill_text_para = "      └─ Fill Paragraph Text"
-        lbl_line = "  └─ Show Line Border"
-        lbl_fill_line = "      └─ Fill Line Background"
-        lbl_fill_text_line = "      └─ Fill Line Text"
-        lbl_show_title = "      └─ Draw Title Border"
-        lbl_word = "  └─ Show Word Border"
-        lbl_fill_word = "      └─ Fill Word Background"
-        lbl_fill_text_word = "      └─ Fill Word Text"
-        lbl_detect_font = "  └─ Show Font Name"
-
-    ocr_debug_expander = ExExpander()
-    ocr_debug_switch = D_getsimpleswitch(
-        globalconfig, "debugocr", default=False
-    )()
-    ocr_debug_header = make_card_contents(
-        "", title_debug, "", ocr_debug_switch, ocr_debug_expander
-    )
-    ocr_debug_header.layout().setContentsMargins(0, 12, 0, 12)
-    ocr_debug_expander.setHeaderWidget(ocr_debug_header)
-
-    debug_grid = [
-        [(makecardrow(lbl_para, D_getsimpleswitch(globalconfig, "debugocr_show_para", default=True)), 0)],
-        [(makecardrow(lbl_fill_para, D_getsimpleswitch(globalconfig, "debugocr_fill_para", default=False)), 0)],
-        [(makecardrow(lbl_fill_text_para, D_getsimpleswitch(globalconfig, "debugocr_fill_text_para", default=False)), 0)],
-        [(makecardrow(lbl_line, D_getsimpleswitch(globalconfig, "debugocr_show_line", default=True)), 0)],
-        [(makecardrow(lbl_fill_line, D_getsimpleswitch(globalconfig, "debugocr_fill_line", default=False)), 0)],
-        [(makecardrow(lbl_fill_text_line, D_getsimpleswitch(globalconfig, "debugocr_fill_text_line", default=False)), 0)],
-        [(makecardrow(lbl_show_title, D_getsimpleswitch(globalconfig, "debugocr_show_title", default=True)), 0)],
-        [(makecardrow(lbl_word, D_getsimpleswitch(globalconfig, "debugocr_show_word", default=True)), 0)],
-        [(makecardrow(lbl_fill_word, D_getsimpleswitch(globalconfig, "debugocr_fill_word", default=False)), 0)],
-        [(makecardrow(lbl_fill_text_word, D_getsimpleswitch(globalconfig, "debugocr_fill_text_word", default=False)), 0)],
-        [(makecardrow(lbl_detect_font, D_getsimpleswitch(globalconfig, "debugocr_detect_font", default=False)), 0)],
-    ]
-    ocr_debug_content = makegrid(debug_grid)
-    ocr_debug_expander.addContentWidget(ocr_debug_content)
-    ocr_debug_expander.setExpanded(False)
 
     # LICENSE 折叠（ExExpander，同 Gallery 强调色折叠面板的用法）
 
@@ -637,6 +552,7 @@ def setTab_about(self: QWidget, basel):
             makelink("bbepis/XUnity.AutoTranslator"),
             makelink("uchardet/uchardet"),
             makelink("XHY-ChuJian/FluentUIStyle"),
+            makelink("rany2/edge-tts"),
         ),
     )
     license_expander.addContentWidget(license_content)
@@ -647,17 +563,18 @@ def setTab_about(self: QWidget, basel):
         [(makecardrow("界面语言", lang_holder), 0)],
         [(makecardrow("应用主题", make_trailing_combo(darklight_combo)), 0)],
         [(updateexp, 0)],
-        # 下载进度条：显示时出现在卡片下方（隐藏时布局不占位）
-        [(self.downloadprogress, 0)],
         [(ocr_debug_expander, 0)],
-        [(license_expander, 0)],
         [(aboutwidget(), 0)],
+        [(license_expander, 0)],
     ]
     makescrollgrid(grid, basel)
 
 
-def _progresssignal4_card(progressbar: QProgressBar, text, val):
+def _progresssignal4_card(expander, progressbar: QProgressBar, text, val):
     progressbar.setValue(val)
     progressbar.setFormat(text)
-    progressbar.setVisible(bool(val or text))
+    visible = bool(val or text)
+    progressbar.setVisible(visible)
+    # 子项面板随进度条显隐；不自动展开卡片（用户想看自己点开）
+    expander.setContentPanelVisible(progressbar, visible)
 

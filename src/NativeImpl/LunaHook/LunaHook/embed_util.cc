@@ -140,7 +140,7 @@ void patch_fun_ptrs_patch_once()
 }
 void solvefont(HookParam hp)
 {
-  if (!wcslen(commonsharedmem->fontFamily))
+  if (!wcslen(commonsharedmem->fontFamily) && !wcslen(commonsharedmem->unityfontdir))
     return;
   if (hp.embed_hook_font & DISABLE_FONT_SWITCH)
   {
@@ -276,6 +276,11 @@ bool checktranslatedok(TextBuffer buff)
 }
 bool TextHook::waitfornotify(TextBuffer *buff, ThreadParam tp)
 {
+  if (commonsharedmem->displaymode == Displaymode::ORI)
+  {
+    solvefont(hp);
+    return false;
+  }
   auto hostcodepage = hp.codepage ? hp.codepage : (commonsharedmem->codepage ? commonsharedmem->codepage : hp.detectedCodepage);
   if (hp.isAscii() && !hostcodepage)
   {

@@ -41,7 +41,7 @@ def is_garbage_block(text: str, box4: tuple) -> bool:
 
 
 
-def _group_text_lines(boxs, texts, vertical):
+def _sort_text_lines(boxs, texts, vertical, space: str):
     if not boxs:
         return []
     mids_idx = 1 if not vertical else 0
@@ -84,12 +84,41 @@ def _group_text_lines(boxs, texts, vertical):
 
     juhe.sort(key=lambda x: mids[x[0]][mids_idx], reverse=vertical)
 
-    return juhe
+    lines = []
+    for group in juhe:
+        lines.append(
+            (
+                space.join([texts[idx] for idx in group]),
+                (
+                    min(ranges[idx][0][0] for idx in group),
+                    min(ranges[idx][1][0] for idx in group),
+                    max(ranges[idx][0][1] for idx in group),
+                    max(ranges[idx][1][1] for idx in group),
+                ),
+            )
+        )
+    return lines
 
 
-def _sort_text_lines(boxs, texts, vertical, space: str):
-    juhe = _group_text_lines(boxs, texts, vertical)
-    return [space.join([texts[idx] for idx in line]) for line in juhe]
+def _joinlines(lines, vertical, space: str):
+    """合并块内多行的连接符，不能无脑 space：横排时上一行右侧明显短于
+    下一行右侧（没写到右边界——是独立短行，不是写到头换行的续行）→ 用
+    换行；竖排对称（上一列底部 vs 本列底部）。容差取行高/列宽的较小值
+    （约一个字号，容许 OCR 抖动与尾字符宽度）。"""
+    parts = []
+    prev = None
+    for text, (x1, y1, x2, y2) in lines:
+        if prev is not None:
+            if vertical:
+                tol = min(prev[2] - prev[0], x2 - x1)
+                sep = "\n" if prev[3] < y2 - tol else space
+            else:
+                tol = min(prev[3] - prev[1], y2 - y1)
+                sep = "\n" if prev[2] < x2 - tol else space
+            parts.append(sep)
+        parts.append(text)
+        prev = (x1, y1, x2, y2)
+    return "".join(parts)
 
 
 class _OCRBlockS:
@@ -113,27 +142,37 @@ class _OCRBlockS:
     def merge(self, box: "_OCRBlockS"):
         self.blocks.extend(box.blocks)
 
-    @staticmethod
-    def four_point_box_union(aabb1, aabb2):
-
-        x_min = min(aabb1[0], aabb2[0])
-        y_min = min(aabb1[1], aabb2[1])
-        x_max = max(aabb1[2], aabb2[2])
-        y_max = max(aabb1[3], aabb2[3])
-
-        return [x_min, y_min, x_max, y_max]
+    def __unionbox(self):
+        """组内块的并集盒：单块直接用原始四点（保留倾斜）；多块以第一
+        块方向为基准，在其旋转坐标系里取 AABB 再转回四点——合并临近行
+        不再丢失倾斜信息。"""
+        first = self.blocks[0].box
+        if len(self.blocks) == 1:
+            return first
+        ang = math.atan2(first[3] - first[1], first[2] - first[0])
+        ca, sa = math.cos(ang), math.sin(ang)
+        xs, ys = [], []
+        for block in self.blocks:
+            for j in (0, 2, 4, 6):
+                x, y = block.box[j], block.box[j + 1]
+                xs.append(x * ca + y * sa)
+                ys.append(-x * sa + y * ca)
+        u1, u2, v1, v2 = min(xs), max(xs), min(ys), max(ys)
+        return [
+            u1 * ca - v1 * sa, u1 * sa + v1 * ca,
+            u2 * ca - v1 * sa, u2 * sa + v1 * ca,
+            u2 * ca - v2 * sa, u2 * sa + v2 * ca,
+            u1 * ca - v2 * sa, u1 * sa + v2 * ca,
+        ]
 
     def asblock(self, vertical, space: str):
-        texts = _sort_text_lines(
+        lines = _sort_text_lines(
             list(_.box4 for _ in self.blocks),
             list(_.text for _ in self.blocks),
             vertical,
             space,
         )
-        box0 = self.blocks[0].box4
-        for i in range(1, len(self.blocks)):
-            box0 = self.four_point_box_union(box0, self.blocks[i].box4)
-        return OCRBlock(text=space.join(texts), box=box0)
+        return OCRBlock(text=_joinlines(lines, vertical, space), box=self.__unionbox())
 
 
 class OCRBlock:

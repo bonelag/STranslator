@@ -1023,5 +1023,12 @@
     "  └─ Hiện viền chữ": "",
     "      └─ Đổ màu nền chữ": "",
     "      └─ Đổ màu chữ của chữ": "",
-    "  └─ Hiện phông chữ": ""
+    "  └─ Hiện phông chữ": "",
+    "顺序": "Thứ tự",
+    "原地显示翻译": "Hiển thị bản dịch tại chỗ",
+    "边框": "Viền",
+    "左上": "Trên cùng bên trái",
+    "右上": "Trên cùng bên phải",
+    "中上": "Trên cùng giữa",
+    "鼠标穿透范围框": "Chuột xuyên thấu khung chọn (Click-through)"
 }

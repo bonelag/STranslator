@@ -22,7 +22,6 @@ from myutils.utils import (
     find_or_create_uid_for_emu,
 )
 from myutils.kanjitrans import kanjitrans
-from myutils.hwnd import test_injectable, ListProcess
 from myutils.wrapper import threader, tryprint
 from traceback import print_exc
 import NativeUtils
@@ -45,6 +44,7 @@ from ctypes import (
     c_float,
 )
 from ctypes.wintypes import DWORD, LPCWSTR
+from myutils.shape_arabic_line import has_arabic, shape_arabic_line
 
 
 class HOSTINFO:
@@ -349,7 +349,7 @@ class texthook(basetext):
         pid = windows.GetWindowThreadProcessId(hwnd)
         if pid == os.getpid():
             return
-        name_ = windows.GetProcessFileName(pid)
+        name_ = NativeUtils.GetProcessFileName(pid)
         if not name_:
             return
         if name_ in self.autohookblacklist:
@@ -363,7 +363,7 @@ class texthook(basetext):
                 savehook_new_list.insert(0, uid)
             else:
                 return
-        pids = ListProcess(name_)
+        pids = NativeUtils.ListProcess(name_)
         if self.ending:
             return
         if len(self.pids[self.gameuid]):
@@ -451,7 +451,7 @@ class texthook(basetext):
     def QueryThreadHistory(self, tp, _latest=False):
         ret = []
         self.Luna_QueryThreadHistory(tp, _latest, QueryHistoryCallback(ret.append))
-        return ret[0]
+        return ret[0] if ret else None
 
     def removeproc(self, pid):
         if pid not in self.pids[self.gameuid]:
@@ -489,7 +489,7 @@ class texthook(basetext):
 
         bit64 = bit == "64"
         for _ in (0,):
-            if not test_injectable(injectpids):
+            if not NativeUtils.test_injectable(*injectpids):
                 break
 
             ret = LunaSubProcess.dllinject_run(injectpids, bit64, dll)
@@ -502,13 +502,13 @@ class texthook(basetext):
                 gobject.base.translation_ui.showMarkDownSig.emit(
                     _TR("权限不足，请以管理员权限运行！")
                 )
-            raise Exception(windows.FormatMessage(ret))
+            raise Exception(NativeUtils.WinErrorMessage(ret))
 
     @threader
     def injectproc(self, injecttimeout, pids):
         if injecttimeout:
             time.sleep(injecttimeout)
-            _list = ListProcess(self.gamepath)
+            _list = NativeUtils.ListProcess(self.gamepath)
             if set(pids) != set(_list):
                 # 部分cef/v8引擎的游戏，会在一段启动时间后，启动子进程用于渲染
                 return self.injectproc(injecttimeout, _list)
@@ -590,11 +590,14 @@ class texthook(basetext):
         self.Luna_EmbedCallback(tp, text, trans)
 
     def splitembedlines(self, trans: str):
-        if len(trans) and self.embedconfig.get("limittextlength_use", False):
-            length = self.embedconfig.get("limittextlength_length", 40)
+        if not len(trans):
+            return trans
+        has_ar = has_arabic(trans)
+        if self.embedconfig.get("limittextlength_use", False) or has_ar:
+            length = self.embedconfig.get("limittextlength_length", 40) or 40
             lines = trans.split("\n")
             newlines = []
-            space = getlangtgt().space
+            space = " " if has_ar else getlangtgt().space
             for line in lines:
                 words = line.split(space) if space else line
                 i = 0
@@ -609,6 +612,12 @@ class texthook(basetext):
                         i += 1
                     newlines.append(space.join(frags))
             trans = "\n".join(newlines)
+        if has_ar:
+            trans = "\n".join(shape_arabic_line(line) for line in trans.split("\n"))
+            if self.embedconfig.get("displaymode", 0) == 1 and not trans.startswith(
+                "\n"
+            ):
+                trans = "\n" + trans
         return trans
 
     @threader
@@ -630,7 +639,7 @@ class texthook(basetext):
                 2,  # static_data["charsetmap"][globalconfig['embedded']['changecharset_charset']]
                 False,  # globalconfig['embedded']['changecharset']
                 (
-                    self.embedconfig.get("changefont_font", "")
+                    self.embedconfig.get("changefont_font", QFont().family())
                     if self.embedconfig.get("changefont", False)
                     else ""
                 ),
